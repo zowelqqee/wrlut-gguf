@@ -154,9 +154,9 @@ def copy_file_exact(src_path: str, dst_f, expected_bytes: int, buf_size: int = 6
 def main():
     ap = argparse.ArgumentParser(description="Assemble WR-LUT2/3/3+4/4 GGUF from quantized checkpoints.")
     ap.add_argument("--src-gguf", required=True, help="Source GGUF file (or shard 1 of split GGUF)")
-    ap.add_argument("--mode", required=True, choices=["wrlut2", "wrlut3", "wrlut34", "wrlut4"])
-    ap.add_argument("--ckpt-m2", default="", help="Checkpoint dir for M=2 (required for wrlut2)")
-    ap.add_argument("--ckpt-m3", default="", help="Checkpoint dir for M=3 (required for wrlut3/wrlut34)")
+    ap.add_argument("--mode", required=True, choices=["wrlut2", "wrlut25", "wrlut3", "wrlut34", "wrlut4"])
+    ap.add_argument("--ckpt-m2", default="", help="Checkpoint dir for M=2 (required for wrlut2/wrlut25)")
+    ap.add_argument("--ckpt-m3", default="", help="Checkpoint dir for M=3 (required for wrlut25/wrlut3/wrlut34)")
     ap.add_argument("--ckpt-m4", default="", help="Checkpoint dir for M=4 (required for wrlut4/wrlut34)")
     ap.add_argument("--tensor-filter", default="exps.weight", help="Substring filter for quantized MoE tensors")
     ap.add_argument("--out-dir", required=True, help="Output directory")
@@ -174,6 +174,12 @@ def main():
         if args.mode == "wrlut2":
             assert args.ckpt_m2, "--ckpt-m2 is required for wrlut2"
             return 2, args.ckpt_m2
+        if args.mode == "wrlut25":
+            assert args.ckpt_m2 and args.ckpt_m3, "--ckpt-m2 and --ckpt-m3 are required for wrlut25"
+            base2 = os.path.join(args.ckpt_m2, safe_name(tname))
+            if os.path.exists(base2 + ".done.json"):
+                return 2, args.ckpt_m2
+            return 3, args.ckpt_m3
         if args.mode == "wrlut3":
             assert args.ckpt_m3, "--ckpt-m3 is required for wrlut3"
             return 3, args.ckpt_m3

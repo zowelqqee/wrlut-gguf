@@ -385,6 +385,11 @@ def main():
     ap.add_argument("--M", type=int, required=True, choices=[2, 3, 4], help="Number of 4D residual VQ stages (2/3/4 bpw)")
     ap.add_argument("--ckpt-dir", required=True, help="Directory for resumable quantized tensor checkpoints")
     ap.add_argument("--tensor-filter", default="exps.weight", help="Substring filter for 3D MoE tensors (default: exps.weight)")
+    ap.add_argument(
+        "--middle-deltanet-gate-up",
+        action="store_true",
+        help="Quantize only ffn_gate_exps & ffn_up_exps of middle DeltaNet layers (blk.4..35 with .ssm_) — ideal for WR-LUT2.5-256K (M=2)",
+    )
     ap.add_argument("--worker-tag", default="w0", help="Worker label for multi-GPU parallel runs")
     ap.add_argument("--vram-fraction", type=float, default=0.75, help="Optional PyTorch CUDA memory fraction cap (0..1)")
     ap.add_argument("--min-free-gib", type=float, default=1.5, help="Wait if free VRAM drops below this GiB threshold")
@@ -402,7 +407,23 @@ def main():
     os.makedirs(lock_dir, exist_ok=True)
 
     data_start, all_tensors = parse_gguf_tensors(args.src_gguf)
-    targets = [t for t in all_tensors if args.tensor_filter in t["name"] and len(t["dims"]) == 3]
+    if args.middle_deltanet_gate_up:
+        all_names = {t["name"] for t in all_tensors}
+        mid_dn = {
+            int(n.split(".")[1])
+            for n in all_names
+            if n.startswith("blk.") and ".ssm_" in n and 4 <= int(n.split(".")[1]) <= 35
+        }
+        targets = [
+            t
+            for t in all_tensors
+            if len(t["dims"]) == 3
+            and t["name"].startswith("blk.")
+            and int(t["name"].split(".")[1]) in mid_dn
+            and (t["name"].endswith(".ffn_gate_exps.weight") or t["name"].endswith(".ffn_up_exps.weight"))
+        ]
+    else:
+        targets = [t for t in all_tensors if args.tensor_filter in t["name"] and len(t["dims"]) == 3]
     print(
         f"[{args.worker_tag}] Started: M={args.M} targets={len(targets)} GPU={torch.cuda.get_device_name(0)}",
         flush=True,
