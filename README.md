@@ -1,0 +1,106 @@
+# wrlut-gguf — 4D Vector Quantization Converter & `llama.cpp` Tensor Core Patcher
+
+**Compress sparse MoE GGUF models to 3-bit (`WR-LUT3`) or 4-bit (`WR-LUT4`) with higher quality than standard `IQ4_XS` and full Ampere/Ada/Hopper/Blackwell Tensor Core speed in `llama.cpp`.**
+
+- **Pre-quantized 16 GB GPU model (ready to run):** [`zowelqqe/Qwen4-35B-A3B-WR-LUT3`](https://huggingface.co/zowelqqe/Qwen4-35B-A3B-WR-LUT3)
+- **Live 1× RTX A4000 16 GB result on Qwen4-35B-A3B (56.4B with Engram):**
+  - **`14.59 GiB` net VRAM** (`14.63 GiB` with **`32K` Q8_0 KV cache**!)
+  - **`2,155 tok/s` prefill (`pp512`)** & **`80.7 tok/s` decode (`tg128`)** — faster than standard `IQ4_XS` (`2,029 tok/s`), which doesn't even fit in 16 GB!
+  - Beats `IQ4_XS` (`18.74 GiB`) on WikiText-2 PPL (`6.974` vs `7.189`), Code PPL (`1.377` vs `1.500`), KL vs `Q8_0` (`0.207` vs `0.211`), and beats `Q4_K_M` (`20.60 GiB`) on Code PPL (`1.377` vs `1.388`) — completely **data-free** (no imatrix needed!).
+
+---
+
+## Repository Structure
+
+```
+wrlut-gguf/
+├── patch_llama_cpp.py              # 1-command llama.cpp patcher
+├── FORMAT_SPEC.md                  # Binary format, GGUF layout & CUDA math specification
+├── requirements.txt                # PyTorch + NumPy (for quantization only)
+├── quantizer/
+│   ├── quantize_moe.py             # Streaming GPU 4D VQ quantizer (WR-LUT2/3/4, resumable)
+│   └── assemble_gguf.py            # Streaming GGUF writer (single-shard or multi-shard)
+├── llama_cpp_patch/
+│   ├── wrlut.cu                    # CUDA kernels (mma.sync Tensor Core prefill + fused MoE SwiGLU decode)
+│   ├── wrlut.cuh                   # Header
+│   ├── ggml_hooks.patch            # Unified git-apply patch for llama.cpp (9 files)
+│   └── apply_wrlut_qwen4_patch.py  # Resilient idempotent Python patcher
+└── tests/
+    ├── test_qwen4_wrlut_mmid.cpp   # 14-test CUDA/CPU exactness + latency microbenchmark
+    └── test_wrlut_moe_fused.cpp    # Random-code fused gate+up+SwiGLU verification
+```
+
+---
+
+## 1. Patch & Build `llama.cpp` (1 Command)
+
+```bash
+git clone https://github.com/ggml-org/llama.cpp.git
+python3 patch_llama_cpp.py ./llama.cpp
+
+cd llama.cpp
+# Adjust CMAKE_CUDA_ARCHITECTURES to your GPU (80=A100, 86=RTX30xx/A4000, 89=RTX40xx, 90=H100, 120=RTX50xx)
+cmake -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DGGML_CUDA=ON \
+  -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90" \
+  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+
+cmake --build build -j $(nproc) --target llama-server llama-bench llama-cli llama-perplexity
+```
+
+---
+
+## 2. Quantize Your Own MoE GGUF (`Q8_0` / `F16` / `BF16` → `WR-LUT3` / `WR-LUT4`)
+
+The streaming quantizer processes one 3D MoE tensor at a time in `< 2 GiB` VRAM, supports multi-GPU parallel workers via lockfiles, and is 100% resumable:
+
+```bash
+pip install -r requirements.txt
+
+# Step 1: Quantize all 3D MoE expert tensors (e.g. M=3 for WR-LUT3, or M=4 for WR-LUT4)
+python3 quantizer/quantize_moe.py \
+  --src-gguf /path/to/Model-Q8_0-00001-of-00002.gguf \
+  --M 3 \
+  --ckpt-dir ./ckpts_m3
+
+# (Optional) Multi-GPU parallelization: run the exact same command on each GPU!
+# CUDA_VISIBLE_DEVICES=0 python3 quantizer/quantize_moe.py ... --worker-tag g0 &
+# CUDA_VISIBLE_DEVICES=1 python3 quantizer/quantize_moe.py ... --worker-tag g1 &
+
+# Step 2: Assemble output GGUF (keeps all non-MoE tensors and Shard 2 Engram untouched byte-for-byte!)
+python3 quantizer/assemble_gguf.py \
+  --src-gguf /path/to/Model-Q8_0-00001-of-00002.gguf \
+  --mode wrlut3 \
+  --ckpt-m3 ./ckpts_m3 \
+  --out-dir ./out_wrlut3 \
+  --prefix Model-WRLUT3
+```
+
+Supported `--mode` presets in `assemble_gguf.py`:
+- `wrlut3` — all MoE `gate/up/down` in `M=3` (`3.00 bpw` codes)
+- `wrlut34` — `gate/up` in `M=3`, `down` in `M=4` (`3.33 bpw`, requires both `--ckpt-m3` and `--ckpt-m4`)
+- `wrlut4` — all MoE `gate/up/down` in `M=4` (`4.00 bpw` codes)
+- `wrlut2` — all MoE in `M=2` (`2.00 bpw` codes, experimental)
+
+---
+
+## 3. Benchmarks (`Qwen4-35B-A3B`)
+
+| Variant | Shard 1 Size | Live VRAM | WikiText-2 PPL (↓) | Code PPL (↓) | Mean KL vs `Q8_0` (↓) | 30-Task Eval | `pp512` (`tok/s`) | `tg128` (`tok/s`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Gold `Q8_0` | `35.61 GiB` | — | `6.486` | `1.272` | `0.0000` | `27/30` | — | — |
+| `Q4_K_M` | `20.60 GiB` | — | `6.734` | `1.388` | `0.1420` | `27/30` | — | — |
+| `IQ4_XS` | `18.43 GiB` | `18.74 GiB` | `7.189` | `1.500` | `0.2105` | `27/30` | `2,029` | `81.4` |
+| `Q3_K_M` | `16.33 GiB` | `16.74 GiB` | `15.661` | `2.122` | `0.8430` | `26/30` | `2,017` | `82.0` |
+| **`WR-LUT4`** | **`18.45 GiB`** | **`18.52 GiB`** | **`6.706`** | **`1.312`** | **`0.1040`** | **`27/30`** | **`1,818`** | **`75.6`** |
+| **`WR-LUT3+4`** | **`15.89 GiB`** | **`16.01 GiB`** | **`6.868`** | **`1.348`** | **`0.1816`** | **`27/30`** | **`2,016`** | **`76.6`** |
+| **`WR-LUT3` (1× 16 GB GPU)** | **`14.60 GiB`** | **`14.59 GiB`** | **`6.974`** | **`1.377`** | **`0.2074`** | **`27/30`** | **`2,155`** | **`80.7`** |
+
+See [`FORMAT_SPEC.md`](./FORMAT_SPEC.md) for the complete binary format and CUDA kernel design.
+
+---
+
+## License
+
+Apache 2.0 (see [`LICENSE`](./LICENSE)).
