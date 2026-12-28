@@ -2,7 +2,8 @@
 
 **Compress sparse MoE GGUF models to `WR-LUT2.5-256K` (`13.10 GiB` — full 256K context on a single 16 GB GPU!), `WR-LUT3`, or `WR-LUT4` with higher quality than standard `IQ4_XS` and full Ampere/Ada/Hopper/Blackwell Tensor Core speed in `llama.cpp`.**
 
-- **Pre-quantized 16 GB GPU models (ready to run):** [`zowelqqe/Qwen4-35B-A3B-WR-LUT3`](https://huggingface.co/zowelqqe/Qwen4-35B-A3B-WR-LUT3)
+- **Pre-quantized 16 GB GPU models & runtimes (Windows + Linux, ready to run):** [`zowelqqe/Qwen4-35B-A3B-WR-LUT3`](https://huggingface.co/zowelqqe/Qwen4-35B-A3B-WR-LUT3)
+- **Pre-built Portable Windows x64 CUDA 12 Runtime (no CUDA Toolkit required):** [`v1.0.0-win-cuda12`](https://github.com/zowelqqee/wrlut-gguf/releases/tag/v1.0.0-win-cuda12) (`llama.cpp-wrlut-win-x64-cuda12.zip`, bundled CUDA 12 + MSVC DLLs + one-click `.bat` launchers)
 - **Live 1× RTX A4000 16 GB results on Qwen4-35B-A3B (56.4B with Engram):**
   - **`WR-LUT2.5-256K` (recommended 16 GB 256K preset):** **`13.10 GiB`** active weights → **full `256K` (`262,144`) context 100% on 1× 16 GB GPU (`14.95 GiB` net VRAM, zero layers on CPU!)** at **`2,135 tok/s` prefill / `79.1 tok/s` decode** (`71.8–75.9 tok/s` live HTTP at 256K), while STILL beating 4-bit `IQ4_XS` (`18.74 GiB`) on both WikiText-2 PPL (`7.107` vs `7.189`) and Code PPL (`1.448` vs `1.500`)!
   - **`WR-LUT3` (max-quality 16 GB up to 64K–128K):** **`14.60 GiB`** active weights (`14.63 GiB` net VRAM @ 32K) at **`2,155 tok/s` prefill / `80.7 tok/s` decode**, beating `IQ4_XS` on every metric and beating `Q4_K_M` (`20.60 GiB`) on Code PPL (`1.377` vs `1.388`) — completely **data-free** (no imatrix needed!).
@@ -23,7 +24,8 @@ wrlut-gguf/
 │   ├── wrlut.cu                    # CUDA kernels (mma.sync Tensor Core prefill + fused MoE SwiGLU decode)
 │   ├── wrlut.cuh                   # Header
 │   ├── ggml_hooks.patch            # Unified git-apply patch for llama.cpp (9 files)
-│   └── apply_wrlut_qwen4_patch.py  # Resilient idempotent Python patcher
+│   ├── apply_wrlut_qwen4_patch.py  # Resilient idempotent Python patcher (UTF-8 safe on Windows & Linux)
+│   └── windows/                    # One-click Windows .bat launchers & README
 └── tests/
     ├── test_qwen4_wrlut_mmid.cpp   # 14-test CUDA/CPU exactness + latency microbenchmark
     └── test_wrlut_moe_fused.cpp    # Random-code fused gate+up+SwiGLU verification
@@ -31,21 +33,30 @@ wrlut-gguf/
 
 ---
 
-## 1. Patch & Build `llama.cpp` (1 Command)
+## 1. Pre-Built Binaries (Windows & Linux) or Build `llama.cpp` from Source
+
+- **Windows 10/11 x64 (NVIDIA GPU, no CUDA Toolkit needed):** download [`llama.cpp-wrlut-win-x64-cuda12.zip`](https://github.com/zowelqqee/wrlut-gguf/releases/download/v1.0.0-win-cuda12/llama.cpp-wrlut-win-x64-cuda12.zip) (also in `runtime/` on Hugging Face), extract, and run `run-256k-16gb.bat` or `run-16gb.bat`.
+- **Linux x86_64 (CUDA 12):** download `runtime/llama.cpp-wrlut-linux-x86_64-cuda12.tar.gz` from [`zowelqqe/Qwen4-35B-A3B-WR-LUT3`](https://huggingface.co/zowelqqe/Qwen4-35B-A3B-WR-LUT3).
+
+Or patch and compile from source (Linux or Windows):
 
 ```bash
 git clone https://github.com/ggml-org/llama.cpp.git
 python3 patch_llama_cpp.py ./llama.cpp
 
 cd llama.cpp
-# Adjust CMAKE_CUDA_ARCHITECTURES to your GPU (80=A100, 86=RTX30xx/A4000, 89=RTX40xx, 90=H100, 120=RTX50xx)
+# Linux (adjust CMAKE_CUDA_ARCHITECTURES to your GPU: 80=A100, 86=RTX30xx/A4000, 89=RTX40xx, 90=H100, 120=RTX50xx)
 cmake -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DGGML_CUDA=ON \
-  -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90" \
+  -DCMAKE_CUDA_ARCHITECTURES="80-real;86-real;89-real;90-real;90-virtual" \
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
 
 cmake --build build -j $(nproc) --target llama-server llama-bench llama-cli llama-perplexity
+
+# Windows (x64 Native Tools Command Prompt for VS 2022 + CUDA 12 + Ninja):
+# cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="80-real;86-real;89-real;90-real;90-virtual" -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+# cmake --build build --parallel --target llama-server llama-bench llama-cli llama-perplexity
 ```
 
 ---
