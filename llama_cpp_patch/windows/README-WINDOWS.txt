@@ -1,7 +1,7 @@
 Qwen4-35B-A3B WR-LUT — Portable Windows x64 CUDA 12 Runtime
 ===========================================================
-Compiled for NVIDIA GPUs: sm_75 (RTX 20xx), sm_80 (A100), sm_86 (RTX 30xx/A4000),
-sm_89 (RTX 40xx), sm_90 (H100), sm_120 (RTX 50xx).
+Compiled for NVIDIA GPUs: sm_80 (A100), sm_86 (RTX 30xx/A4000), sm_89 (RTX 40xx),
+sm_90 (H100), plus sm_90 PTX forward-compatibility for RTX 50xx (Blackwell).
 
 Requirements:
   - Windows 10/11 x64 + NVIDIA driver (528+ / CUDA 12 compatible)
