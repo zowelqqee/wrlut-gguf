@@ -5,7 +5,8 @@ REPO = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
 
 def patch_file(rel, replacements):
     p = os.path.join(REPO, rel)
-    s = open(p).read()
+    with open(p, "r", encoding="utf-8") as f:
+        s = f.read()
     for old, new in replacements:
         if new in s:
             print(f"Already patched chunk in {rel}, skipping")
@@ -13,7 +14,8 @@ def patch_file(rel, replacements):
         assert old in s, f"Target not found in {rel}:\n{old[:250]}"
         assert s.count(old) == 1, f"Target appeared {s.count(old)} times in {rel}:\n{old[:150]}"
         s = s.replace(old, new, 1)
-    open(p, "w").write(s)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(s)
     print(f"Patched {rel} OK")
 
 # 1. ggml/include/ggml.h
@@ -363,13 +365,15 @@ patch_file("ggml/src/ggml-cuda/ggml-cuda.cu", [
 # 5. ggml/src/ggml-cuda/fusion.cu
 # trees patched before the fused MoE kernel existed: drop the unconditional WR-LUT fusion opt-out first
 _fusion = os.path.join(REPO, "ggml/src/ggml-cuda/fusion.cu")
-_s = open(_fusion).read()
+with open(_fusion, "r", encoding="utf-8") as _f:
+    _s = _f.read()
 _v2 = """    if (ggml_is_wrlut_type(ffn_up->src[0]->type) || ggml_is_wrlut_type(ffn_gate->src[0]->type)) {
         return false;
     }
 """
 if _v2 in _s:
-    open(_fusion, "w").write(_s.replace(_v2, "", 1))
+    with open(_fusion, "w", encoding="utf-8", newline="\n") as _f:
+        _f.write(_s.replace(_v2, "", 1))
 
 patch_file("ggml/src/ggml-cuda/fusion.cu", [
 (

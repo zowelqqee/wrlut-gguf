@@ -40,8 +40,12 @@ def main():
     print("\n=== Patched llama.cpp successfully! ===")
     print("Next step — build with CUDA (adjust CMAKE_CUDA_ARCHITECTURES to your GPU):")
     print(f"  cd {repo}")
-    print('  cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90"')
+    print("  # Linux:")
+    print('  cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;120"')
     print("  cmake --build build -j $(nproc) --target llama-server llama-bench llama-cli llama-perplexity")
+    print("  # Windows (Developer PowerShell / x64 Native Tools Command Prompt with CUDA 12):")
+    print('  cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;120" -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DLLAMA_CURL=OFF')
+    print("  cmake --build build --config Release -j --target llama-server llama-bench llama-cli llama-perplexity")
 
 
 if __name__ == "__main__":
