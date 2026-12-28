@@ -24,7 +24,7 @@ jobs:
       - name: Checkout wrlut-gguf
         uses: actions/checkout@v4
 
-      - name: Install CUDA 12.8.1 redist & Ninja
+      - name: Install CUDA 12.8.1 redist and Ninja
         shell: pwsh
         run: |
           choco install ninja -y --no-progress
@@ -64,10 +64,9 @@ jobs:
           tar -xzf llama.cpp-wrlut-src.tar.gz
           Copy-Item -Force llama_cpp_patch\wrlut.cu llama.cpp-qwen4-wrlut\ggml\src\ggml-cuda\wrlut.cu
           Copy-Item -Force llama_cpp_patch\wrlut.cuh llama.cpp-qwen4-wrlut\ggml\src\ggml-cuda\wrlut.cuh
-          # Verify our UTF-8 patcher runs cleanly and idempotently on Windows
           python llama_cpp_patch\apply_wrlut_qwen4_patch.py llama.cpp-qwen4-wrlut
 
-      - name: Configure & Build (MSVC 2022 + Ninja + CUDA 12.8)
+      - name: Configure and Build (MSVC 2022 + Ninja + CUDA 12.8)
         shell: cmd
         env:
           CUDA_ARCHS: ${{ inputs.cuda_archs || '75;80;86;89;90;120' }}
@@ -91,7 +90,7 @@ jobs:
           cmake --build build --parallel --target llama-server llama-cli llama-bench llama-perplexity
           if errorlevel 1 exit /b 1
 
-      - name: Stage portable Windows bundle & verify dependencies
+      - name: Stage portable Windows bundle and verify dependencies
         shell: pwsh
         run: |
           $pkg = "llama-cpp-wrlut-win-x64-cuda12"
@@ -111,7 +110,7 @@ jobs:
             Copy-Item -Force $_.FullName $pkg\
           }
 
-          # Bundle CUDA 12 runtime DLLs so Windows users need ONLY an NVIDIA driver (no CUDA Toolkit!)
+          # Bundle CUDA 12 runtime DLLs so Windows users need ONLY an NVIDIA driver
           $cudaBin = Join-Path $env:CUDA_PATH "bin"
           foreach ($dll in @("cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll")) {
             $p = Join-Path $cudaBin $dll
@@ -122,7 +121,7 @@ jobs:
             Copy-Item -Force $p $pkg\
           }
 
-          # Bundle MSVC CRT DLLs so clean Windows installs work without VC++ Redistributable
+          # Bundle MSVC CRT DLLs so clean Windows installs work out of the box
           $vcRedist = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Redist\MSVC" -Recurse -Filter "vcruntime140.dll" -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match "\\x64\\Microsoft\.VC\d+\.CRT\\" } | Select-Object -First 1
           if ($vcRedist) {
@@ -133,71 +132,10 @@ jobs:
             }
           }
 
-          # Ready-to-double-click .bat launchers
-          @"
-@echo off
-setlocal
-set SCRIPT_DIR=%~dp0
-set MODEL=%~1
-if "%MODEL%"=="" set MODEL=%SCRIPT_DIR%..\WRLUT25\Qwen4-35B-A3B-WRLUT25-00001-of-00002.gguf
-if not exist "%MODEL%" (
-  echo [ERROR] Model file not found: %MODEL%
-  echo Usage: run-256k-16gb.bat [path\to\Qwen4-35B-A3B-WRLUT25-00001-of-00002.gguf]
-  pause
-  exit /b 1
-)
-echo Starting Qwen4-35B-A3B WR-LUT2.5-256K on 1x 16 GB GPU (http://127.0.0.1:8080)...
-"%SCRIPT_DIR%llama-server.exe" ^
-  -m "%MODEL%" ^
-  -ot per_layer_token_embd=CPU -fa on -ngl 99 ^
-  -c 262144 -b 512 -ub 128 -ctk q4_0 -ctv q4_0 ^
-  --host 127.0.0.1 --port 8080
-"@ | Set-Content -Encoding ASCII "$pkg\run-256k-16gb.bat"
+          Copy-Item -Force llama_cpp_patch\windows\run-256k-16gb.bat $pkg\
+          Copy-Item -Force llama_cpp_patch\windows\run-16gb.bat $pkg\
+          Copy-Item -Force llama_cpp_patch\windows\README-WINDOWS.txt $pkg\
 
-          @"
-@echo off
-setlocal
-set SCRIPT_DIR=%~dp0
-set MODEL=%~1
-if "%MODEL%"=="" set MODEL=%SCRIPT_DIR%..\WRLUT3\Qwen4-35B-A3B-WRLUT3-00001-of-00002.gguf
-if not exist "%MODEL%" (
-  echo [ERROR] Model file not found: %MODEL%
-  echo Usage: run-16gb.bat [path\to\Qwen4-35B-A3B-WRLUT3-00001-of-00002.gguf]
-  pause
-  exit /b 1
-)
-echo Starting Qwen4-35B-A3B WR-LUT3 (32K Q8_0 KV) on 1x 16 GB GPU (http://127.0.0.1:8080)...
-"%SCRIPT_DIR%llama-server.exe" ^
-  -m "%MODEL%" ^
-  -ot per_layer_token_embd=CPU -fa on -ngl 99 ^
-  -c 32768 -ctk q8_0 -ctv q8_0 ^
-  --host 127.0.0.1 --port 8080
-"@ | Set-Content -Encoding ASCII "$pkg\run-16gb.bat"
-
-          @"
-Qwen4-35B-A3B WR-LUT — Portable Windows x64 CUDA 12 Runtime
-===========================================================
-Compiled for NVIDIA GPUs: sm_75 (RTX 20xx), sm_80 (A100), sm_86 (RTX 30xx/A4000),
-sm_89 (RTX 40xx), sm_90 (H100), sm_120 (RTX 50xx).
-
-Requirements:
-  - Windows 10/11 x64 + NVIDIA driver (528+ / CUDA 12 compatible)
-  - NO CUDA Toolkit installation required (cudart64_12.dll / cublas64_12.dll are bundled!)
-  - 16 GB GPU VRAM + 32 GB system RAM recommended (Engram table stays in RAM via -ot per_layer_token_embd=CPU)
-
-Quick Start:
-  1) Extract this folder next to the downloaded WRLUT25/ or WRLUT3/ folder.
-  2) Double-click run-256k-16gb.bat (recommended 256K context preset)
-     OR run-16gb.bat (max-quality WR-LUT3 32K preset).
-  3) Open http://127.0.0.1:8080 in your browser (or connect any OpenAI-compatible client).
-
-Manual CLI example:
-  llama-server.exe -m ..\WRLUT25\Qwen4-35B-A3B-WRLUT25-00001-of-00002.gguf ^
-    -ot per_layer_token_embd=CPU -fa on -ngl 99 -c 262144 -b 512 -ub 128 -ctk q4_0 -ctv q4_0 ^
-    --host 127.0.0.1 --port 8080
-"@ | Set-Content -Encoding UTF8 "$pkg\README-WINDOWS.txt"
-
-          # Smoke-test executables on Windows runner (CPU/CLI check)
           & ".\$pkg\llama-server.exe" --version
           & ".\$pkg\llama-cli.exe" --version
           & ".\$pkg\llama-bench.exe" --help | Select-Object -First 5
